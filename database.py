@@ -1,10 +1,6 @@
 import sqlite3
 from pathlib import Path
 from datetime import datetime
-
-#doublecheck
-#triplecheck
-
 # =========================================================
 # DATABASE LOCATION
 # =========================================================
@@ -71,11 +67,37 @@ def init_database():
         )
     """)
 
-    # 4. CALORIE IN RECORDS (Food Intake)
+    # 4. FOODS NUTRITION TABLE (Source of truth for food nutrition)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS foods (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            category TEXT NOT NULL DEFAULT 'indian_dish',
+            class_name TEXT,
+            serving_unit TEXT DEFAULT 'g',
+            serving_weight_g REAL DEFAULT 100.0,
+            calories_per_100g REAL NOT NULL,
+            protein_per_100g REAL NOT NULL,
+            carbs_per_100g REAL NOT NULL,
+            fats_per_100g REAL NOT NULL,
+            free_sugar_per_100g REAL DEFAULT 0.0,
+            fibre_per_100g REAL DEFAULT 0.0,
+            sodium_per_100g REAL DEFAULT 0.0,
+            calcium_per_100g REAL DEFAULT 0.0,
+            iron_per_100g REAL DEFAULT 0.0,
+            vitamin_c_per_100g REAL DEFAULT 0.0,
+            folate_per_100g REAL DEFAULT 0.0,
+            is_custom INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 5. CALORIE IN RECORDS (Food Intake)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS calorie_in_records (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
+            food_id INTEGER,
             dish_name TEXT NOT NULL,
             quantity REAL NOT NULL,
             meal_type TEXT,
@@ -94,11 +116,17 @@ def init_database():
             recorded_date TEXT NOT NULL,
             recorded_time TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (food_id) REFERENCES foods(id) ON DELETE SET NULL
         )
     """)
 
-    # 5. CALORIE OUT RECORDS (Exercise / Activity)
+    # Ensure food_id column exists if table was already created
+    cal_in_cols = [c["name"] for c in cursor.execute("PRAGMA table_info(calorie_in_records);").fetchall()]
+    if "food_id" not in cal_in_cols:
+        cursor.execute("ALTER TABLE calorie_in_records ADD COLUMN food_id INTEGER REFERENCES foods(id) ON DELETE SET NULL;")
+
+    # 6. CALORIE OUT RECORDS (Exercise / Activity)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS calorie_out_records (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -114,7 +142,7 @@ def init_database():
         )
     """)
 
-    # 6. LEGACY EXERCISE RECORDS (Preserved for backward compatibility)
+    # 7. LEGACY EXERCISE RECORDS (Preserved for backward compatibility)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS exercise_records (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,11 +156,14 @@ def init_database():
         )
     """)
 
-    # Indexes for fast querying per user and date
+    # Indexes for fast querying per user, date, and food
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_weight_user_date ON weight_records(user_id, recorded_date)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_cal_in_user_date ON calorie_in_records(user_id, recorded_date)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_cal_in_food_id ON calorie_in_records(food_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_cal_out_user_date ON calorie_out_records(user_id, recorded_date)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_foods_name ON foods(name)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_foods_class_name ON foods(class_name)")
 
     connection.commit()
     connection.close()
@@ -366,6 +397,7 @@ def format_calorie_in_row(row):
     if row is None:
         return None
     d = dict(row)
+    d["food_id"] = d.get("food_id")
     d["weight"] = d.get("quantity", 0.0)
     d["date"] = d.get("recorded_date", "")
     d["time"] = d.get("recorded_time", "")
@@ -393,7 +425,8 @@ def add_calorie_in_record(
     nutrition=None,
     notes="",
     recorded_date=None,
-    recorded_time=None
+    recorded_time=None,
+    food_id=None
 ):
     now = datetime.now()
     if recorded_date is None:
@@ -416,16 +449,23 @@ def add_calorie_in_record(
 
     connection = get_connection()
     cursor = connection.cursor()
+
+    # Auto-resolve food_id from database if not explicitly supplied
+    if food_id is None:
+        food_row = cursor.execute("SELECT id FROM foods WHERE LOWER(name) = LOWER(?) LIMIT 1", (dish_name.strip(),)).fetchone()
+        if food_row:
+            food_id = food_row["id"]
+
     cursor.execute("""
         INSERT INTO calorie_in_records (
-            user_id, dish_name, quantity, meal_type,
+            user_id, food_id, dish_name, quantity, meal_type,
             calories, carbohydrates, protein, fats,
             free_sugar, fibre, sodium, calcium, iron,
             vitamin_c, folate, notes, recorded_date, recorded_time
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
-        user_id, dish_name.strip(), float(quantity), meal_type.lower(),
+        user_id, food_id, dish_name.strip(), float(quantity), meal_type.lower(),
         calories, carbs, protein, fats,
         free_sugar, fibre, sodium, calcium, iron,
         vitamin_c, folate, (notes or "").strip(), recorded_date, recorded_time
@@ -434,6 +474,64 @@ def add_calorie_in_record(
     connection.commit()
     connection.close()
     return record_id
+
+
+# =========================================================
+# FOODS QUERIES (DATABASE SOURCE OF TRUTH)
+# =========================================================
+
+def get_food_by_id(food_id):
+    connection = get_connection()
+    cursor = connection.cursor()
+    cursor.execute("SELECT * FROM foods WHERE id = ?", (food_id,))
+    row = cursor.fetchone()
+    connection.close()
+    return dict(row) if row else None
+
+
+def get_food_by_name(name):
+    if not name:
+        return None
+    connection = get_connection()
+    cursor = connection.cursor()
+    cursor.execute("SELECT * FROM foods WHERE LOWER(name) = LOWER(?) LIMIT 1", (name.strip(),))
+    row = cursor.fetchone()
+    connection.close()
+    return dict(row) if row else None
+
+
+def get_food_by_class_name(class_name):
+    if not class_name:
+        return None
+    connection = get_connection()
+    cursor = connection.cursor()
+    cursor.execute("SELECT * FROM foods WHERE LOWER(class_name) = LOWER(?) LIMIT 1", (class_name.strip(),))
+    row = cursor.fetchone()
+    connection.close()
+    return dict(row) if row else None
+
+
+def get_all_foods_from_db():
+    connection = get_connection()
+    cursor = connection.cursor()
+    cursor.execute("SELECT * FROM foods ORDER BY name ASC")
+    rows = cursor.fetchall()
+    connection.close()
+    return [dict(r) for r in rows]
+
+
+def search_foods_db(search_term=""):
+    connection = get_connection()
+    cursor = connection.cursor()
+    if not search_term or not search_term.strip():
+        cursor.execute("SELECT * FROM foods ORDER BY name ASC")
+    else:
+        pattern = f"%{search_term.strip().lower()}%"
+        cursor.execute("SELECT * FROM foods WHERE LOWER(name) LIKE ? ORDER BY name ASC", (pattern,))
+    rows = cursor.fetchall()
+    connection.close()
+    return [dict(r) for r in rows]
+
 
 
 def get_calorie_in_by_date(user_id, date_str=None):

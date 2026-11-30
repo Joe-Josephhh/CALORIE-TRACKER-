@@ -125,7 +125,29 @@ def get_nutrition(
     if weight <= 0:
         return None
 
-    # Check primary ML nutrition dataset
+    # 1. Check SQLite database (Primary source of truth)
+    try:
+        from database import get_food_by_name
+        food_row = get_food_by_name(dish_name)
+        if food_row:
+            scale_factor = weight / 100.0
+            return {
+                "Calories (kcal)": round(float(food_row["calories_per_100g"]) * scale_factor, 2),
+                "Protein (g)": round(float(food_row["protein_per_100g"]) * scale_factor, 2),
+                "Carbohydrates (g)": round(float(food_row["carbs_per_100g"]) * scale_factor, 2),
+                "Fats (g)": round(float(food_row["fats_per_100g"]) * scale_factor, 2),
+                "Free Sugar (g)": round(float(food_row["free_sugar_per_100g"]) * scale_factor, 2),
+                "Fibre (g)": round(float(food_row["fibre_per_100g"]) * scale_factor, 2),
+                "Sodium (mg)": round(float(food_row["sodium_per_100g"]) * scale_factor, 2),
+                "Calcium (mg)": round(float(food_row["calcium_per_100g"]) * scale_factor, 2),
+                "Iron (mg)": round(float(food_row["iron_per_100g"]) * scale_factor, 2),
+                "Vitamin C (mg)": round(float(food_row["vitamin_c_per_100g"]) * scale_factor, 2),
+                "Folate (µg)": round(float(food_row["folate_per_100g"]) * scale_factor, 2)
+            }
+    except Exception:
+        pass
+
+    # 2. Fallback to primary CSV nutrition dataset
     matching = df[
         df[dish_col]
         .str.lower()
@@ -179,7 +201,28 @@ def get_nutrition(
 def get_nutrition_per_100g(
     dish_name
 ):
+    # 1. Check SQLite database (Primary source of truth)
+    try:
+        from database import get_food_by_name
+        food_row = get_food_by_name(dish_name)
+        if food_row:
+            return {
+                "Calories (kcal)": float(food_row["calories_per_100g"]),
+                "Protein (g)": float(food_row["protein_per_100g"]),
+                "Carbohydrates (g)": float(food_row["carbs_per_100g"]),
+                "Fats (g)": float(food_row["fats_per_100g"]),
+                "Free Sugar (g)": float(food_row["free_sugar_per_100g"]),
+                "Fibre (g)": float(food_row["fibre_per_100g"]),
+                "Sodium (mg)": float(food_row["sodium_per_100g"]),
+                "Calcium (mg)": float(food_row["calcium_per_100g"]),
+                "Iron (mg)": float(food_row["iron_per_100g"]),
+                "Vitamin C (mg)": float(food_row["vitamin_c_per_100g"]),
+                "Folate (µg)": float(food_row["folate_per_100g"])
+            }
+    except Exception:
+        pass
 
+    # 2. Fallback to CSV datasets
     matching = df[
         df[dish_col]
         .str.lower()
@@ -227,6 +270,14 @@ def get_nutrition_per_100g(
 def search_foods(
     search_term=""
 ):
+    # 1. Check SQLite database (Primary source of truth)
+    try:
+        from database import search_foods_db
+        db_results = search_foods_db(search_term)
+        if db_results:
+            return [f["name"] for f in db_results]
+    except Exception:
+        pass
 
     search_term = (
         search_term
@@ -268,6 +319,14 @@ def search_foods(
 # ---------------------------------------------------------
 
 def get_all_foods():
+    # 1. Check SQLite database (Primary source of truth)
+    try:
+        from database import get_all_foods_from_db
+        db_foods = get_all_foods_from_db()
+        if db_foods:
+            return [f["name"] for f in db_foods]
+    except Exception:
+        pass
 
     foods = df[dish_col].tolist()
 
@@ -310,7 +369,35 @@ def get_general_foods_presets():
     """
     Returns list of predefined common foods with macros per 100g,
     ideal for instant auto-filling and custom food suggestions.
+    Queries the SQLite foods table as primary source of truth.
     """
+    try:
+        from database import get_connection
+        conn = get_connection()
+        cursor = conn.cursor()
+        rows = cursor.execute("SELECT * FROM foods WHERE category = 'general_preset' ORDER BY name ASC").fetchall()
+        conn.close()
+        if rows:
+            presets = []
+            for r in rows:
+                presets.append({
+                    "name": r["name"],
+                    "calories": float(r["calories_per_100g"]),
+                    "protein": float(r["protein_per_100g"]),
+                    "carbohydrates": float(r["carbs_per_100g"]),
+                    "fats": float(r["fats_per_100g"]),
+                    "fibre": float(r["fibre_per_100g"]),
+                    "free_sugar": float(r["free_sugar_per_100g"]),
+                    "sodium": float(r["sodium_per_100g"]),
+                    "calcium": float(r["calcium_per_100g"]),
+                    "iron": float(r["iron_per_100g"]),
+                    "vitamin_c": float(r["vitamin_c_per_100g"]),
+                    "folate": float(r["folate_per_100g"])
+                })
+            return presets
+    except Exception:
+        pass
+
     if general_df.empty:
         return []
 
@@ -358,4 +445,4 @@ def get_general_foods_presets():
         }
         presets.append(item)
 
-    return presets
+    return presets

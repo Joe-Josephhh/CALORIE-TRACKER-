@@ -30,7 +30,10 @@ def add_food(
     weight,
     meal_type="other",
     notes="",
-    custom_nutrition_per_100g=None
+    custom_nutrition_per_100g=None,
+    food_id=None,
+    recorded_date=None,
+    recorded_time=None
 ):
     """
     Validates food intake, computes nutrition values, and saves
@@ -79,8 +82,10 @@ def add_food(
             }
 
     now = datetime.now()
-    recorded_date = now.strftime("%Y-%m-%d")
-    recorded_time = now.strftime("%H:%M:%S")
+    if recorded_date is None:
+        recorded_date = now.strftime("%Y-%m-%d")
+    if recorded_time is None:
+        recorded_time = now.strftime("%H:%M:%S")
 
     # ---------------------------------------------
     # Persist in SQLite calorie_in_records
@@ -93,12 +98,14 @@ def add_food(
         nutrition=nutrition,
         notes=notes.strip(),
         recorded_date=recorded_date,
-        recorded_time=recorded_time
+        recorded_time=recorded_time,
+        food_id=food_id
     )
 
     entry = {
         "id": record_id,
         "user_id": user_id,
+        "food_id": food_id,
         "dish_name": dish_name.strip(),
         "weight": weight,
         "quantity": weight,
